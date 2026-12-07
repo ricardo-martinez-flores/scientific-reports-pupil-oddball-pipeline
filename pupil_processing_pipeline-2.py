@@ -79,7 +79,10 @@ N_SAMPLES = int((TMAX / 1000) * FRQ) + 1        # samples in the fixed time grid
 DT = 1000.0 / FRQ                               # inter-sample interval, ms (~30.3 ms @ 33 Hz)
 TS = np.array(range(0, N_SAMPLES)) * DT         # fixed post-stimulus time grid, ms
 
+# Pre-stimulus baseline: the last BASELINE_N_SAMPLES samples (~212 ms) of the mask
+# that precedes each stimulus (state "mask" of the previous trial).
 BASELINE_N_SAMPLES = 7
+BASELINE_STATE = "mask"
 
 # Maximum allowed proportion of invalid (off-screen / poor-validity) samples
 # per trial before the trial is excluded.
@@ -120,6 +123,28 @@ def gaussian_smooth(y, sigma=SMOOTH_SIGMA):
     if y.size == 0:
         return y
     return gaussian_filter1d(y, sigma=sigma, mode="nearest")
+
+
+def prestimulus_baseline(df_participant, prev_trial):
+    """Mean binocular pupil size over the last BASELINE_N_SAMPLES samples of the mask
+    preceding the stimulus (rows of the previous trial in state BASELINE_STATE).
+    Samples with off-screen gaze or poor validity are ignored. Returns NaN if no
+    valid baseline sample is available."""
+    if prev_trial is None:
+        return np.nan
+    dfm = df_participant[(df_participant["currentTrial"] == prev_trial) &
+                         (df_participant["strState"] == BASELINE_STATE)]
+    if len(dfm) == 0:
+        return np.nan
+    dfm = dfm.sort_values("timestamp").iloc[-BASELINE_N_SAMPLES:]
+    invalid = ((dfm["leftEyeRawX"] < 0) | (dfm["leftEyeRawY"] < 0) |
+               (dfm["rightEyeRawX"] < 0) | (dfm["rightEyeRawY"] < 0) |
+               (dfm["leftValidity"] > 0) | (dfm["rightValidity"] > 0)).to_numpy()
+    lp = dfm["leftEyePupilSize"].to_numpy(float)
+    rp = dfm["rightEyePupilSize"].to_numpy(float)
+    p = (lp + rp) / 2.0
+    p[invalid] = np.nan
+    return nanmean1(p) if np.any(~np.isnan(p)) else np.nan
 
 
 def is_valid_trial_duration(trial_data, min_duration_ms=3000, max_duration_ms=6000):
@@ -261,7 +286,8 @@ def process_pupil_data(df):
     print(f"  Sampling rate: {FRQ} Hz")
     print(f"  Samples per trial (fixed grid): {N_SAMPLES}")
     print(f"  Inter-sample interval: {DT:.1f} ms")
-    print(f"  Baseline window: {BASELINE_N_SAMPLES} samples (~{BASELINE_N_SAMPLES * DT:.0f} ms)")
+    print(f"  Baseline window: last {BASELINE_N_SAMPLES} pre-stimulus samples "
+          f"(~{BASELINE_N_SAMPLES * DT:.0f} ms of the preceding mask)")
     print(f"  Max. invalid-sample ratio per trial: {MAX_INVALID_SAMPLE_RATIO}")
 
     results_detailed = []
@@ -358,18 +384,16 @@ def process_pupil_data(df):
                 n_excluded += 1
                 continue
 
-            # Baseline correction (mean of the first 7 samples, ~212 ms pre-stimulus)
-            n_baseline = min(BASELINE_N_SAMPLES, len(p))
-            p0 = nanmean1(p[0:n_baseline])
+            # Baseline correction: mean of the last 7 pre-stimulus samples (~212 ms)
+            # of the preceding mask; trials without a valid baseline are excluded
+            p0 = prestimulus_baseline(df_participant, trials[k - 1] if k > 0 else None)
+            if np.isnan(p0):
+                n_excluded += 1
+                continue
 
-            if not np.isnan(p0):
-                p_clean = p - p0
-                if SMOOTH_FLAG:
-                    p_clean = gaussian_smooth(p_clean)
-            else:
-                # Baseline could not be estimated (e.g. all-NaN baseline window);
-                # fall back to the uncorrected interpolated signal.
-                p_clean = p
+            p_clean = p - p0
+            if SMOOTH_FLAG:
+                p_clean = gaussian_smooth(p_clean)
 
             if np.all(np.isnan(p_clean)):
                 n_excluded += 1
