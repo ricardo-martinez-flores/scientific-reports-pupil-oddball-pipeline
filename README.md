@@ -26,8 +26,9 @@ the manuscript) is the subject of a separate, pending patent application.
    exceeds `MAX_INVALID_SAMPLE_RATIO`.
 3. Averages left/right pupil diameter and linearly interpolates gaps onto a
    fixed 33 Hz time grid.
-4. Baseline-corrects each trial using the mean of the first `BASELINE_N_SAMPLES`
-   samples.
+4. Baseline-corrects each trial using the mean of the last `BASELINE_N_SAMPLES`
+   pre-stimulus samples (~212 ms of the preceding mask); trials without a valid
+   baseline are excluded.
 5. Applies Gaussian smoothing (`SMOOTH_SIGMA`).
 6. Extracts trial-level temporal/magnitude features from the cleaned signal:
    `slope_initial`, `slope_global`, `slope_late`, `auc`, `time_to_peak`,
@@ -82,6 +83,11 @@ A CSV export with one row per eye-tracker sample, including (at minimum):
 
 If you use this code, please cite the manuscript above (submitted to
 *Scientific Reports*; citation details will be updated upon publication).
+
+## Note
+
+An error carried over from a pre-publication version of the code was detected
+and corrected.
 
 ## License
 
